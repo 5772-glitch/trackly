@@ -27,7 +27,7 @@
 <div class="sectionhead"><div><h2>Trumprogram</h2><span class="muted">Bygg ett eget komp med 16 steg.</span></div></div>
 <div class="panel">
 <div class="editor-meta"><div class="field wide"><label for="beatName">KOMPETS NAMN</label><input id="beatName" placeholder="T.ex. Rockkomp 1"></div><div class="field"><label for="beatBpm">TEMPO (BPM)</label><input id="beatBpm" type="number" min="40" max="240" value="120"></div></div>
-<div class="toolbar"><button class="primary" id="beatPlay">▶ Spela</button><button class="secondary" id="beatStop" disabled>■ Stoppa</button><button class="secondary" id="beatClear">Rensa mönster</button><button class="secondary" id="beatSave">Spara komp</button></div>
+<div class="toolbar"><button class="primary" id="beatPlay">▶ Spela</button><button class="secondary" id="beatStop" disabled>■ Stoppa</button><button class="secondary" id="beatClear">Rensa mönster</button><button class="secondary" id="beatSave">Spara komp</button></div><p id="beatSoundStatus" class="muted" style="font-size:12px">Riktiga, inspelade trumljud laddas när du trycker på Spela.</p>
 <div class="muted" style="font-size:12px">Tryck på rutorna för att aktivera trumslag. Varje kolumn är ett sextondelssteg; starkare markering visar första slaget i takten.</div>
 <div id="beatGrid" class="beat-grid"></div>
 <div class="sectionhead"><h2>Sparade komp</h2></div><div id="beatSaved" class="empty">Inga sparade komp ännu.</div>
@@ -84,14 +84,61 @@ $('stopRecord').addEventListener('click',()=>{if(recorder&&recorder.state!=='ina
 
 renderSongs();renderIdeas();updateSongOptions();renderDemos();
 // TRACKLY drum machine
-const beatRows=['Kick','Virvel','Hi-hat','Öppen hi-hat'];
-let beatPattern=Array.from({length:4},()=>Array(16).fill(false));
-let beatTimer=null,beatStep=0,beatAudio=null;
+const beatRows=['Kick','Virvel','Hi-hat','Öppen hi-hat','Crash','Ride'];
+let beatPattern=Array.from({length:beatRows.length},()=>Array(16).fill(false));
+let beatTimer=null,beatStep=0,beatAudio=null,beatSamples=null,beatLoading=false;
+const beatSampleUrls=[
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-kick/source-0009.m4a',
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-snare/source-0016.m4a',
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-hihat-closed/source-0009.m4a',
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-hihat-open/source-0007.m4a',
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-crash/source-0005.m4a',
+ 'https://raw.githubusercontent.com/adewale/keyboardia/main/app/public/instruments/acoustic-ride/source-0005.m4a'
+];
+async function loadBeatSamples(){
+ if(beatSamples)return beatSamples;
+ $('beatSoundStatus').textContent='Laddar inspelade trumljud… första gången kan ta en liten stund.';
+ const loaded=await Promise.all(beatSampleUrls.map(async url=>{
+  const response=await fetch(url);
+  if(!response.ok)throw new Error('Kunde inte hämta ett trumljud');
+  return beatAudio.decodeAudioData(await response.arrayBuffer());
+ }));
+ beatSamples=loaded;
+ $('beatSoundStatus').textContent='Ljudbibliotek klart · inspelat akustiskt trumset.';
+ return beatSamples;
+}
 function renderBeatGrid(){const root=$('beatGrid');root.innerHTML='';const blank=document.createElement('span');root.append(blank);for(let i=0;i<16;i++){const n=document.createElement('span');n.className='beat-number';n.textContent=i%4===0?String(i/4+1):'·';root.append(n)}beatRows.forEach((name,row)=>{const label=document.createElement('span');label.className='beat-label';label.textContent=name;root.append(label);for(let col=0;col<16;col++){const b=document.createElement('button');b.className='beat-step'+(beatPattern[row][col]?' on':'');b.setAttribute('aria-label',name+', steg '+(col+1));b.setAttribute('aria-pressed',String(beatPattern[row][col]));b.addEventListener('click',()=>{beatPattern[row][col]=!beatPattern[row][col];b.classList.toggle('on',beatPattern[row][col]);b.setAttribute('aria-pressed',String(beatPattern[row][col]))});root.append(b)}})}
-function drumHit(row,time){if(!beatAudio)return;const ctx=beatAudio;if(row===0){const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.setValueAtTime(145,time);o.frequency.exponentialRampToValueAtTime(42,time+.12);g.gain.setValueAtTime(.9,time);g.gain.exponentialRampToValueAtTime(.001,time+.22);o.connect(g);g.connect(ctx.destination);o.start(time);o.stop(time+.23)}else{const length=row===1?.18:.08,buffer=ctx.createBuffer(1,Math.floor(ctx.sampleRate*length),ctx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),g=ctx.createGain();src.buffer=buffer;filter.type=row===1?'bandpass':'highpass';filter.frequency.value=row===1?1800:row===2?8500:6500;g.gain.setValueAtTime(row===1?.48:.23,time);g.gain.exponentialRampToValueAtTime(.001,time+length);src.connect(filter);filter.connect(g);g.connect(ctx.destination);src.start(time);src.stop(time+length)}}
+function drumHit(row,time){
+ if(!beatAudio||!beatSamples?.[row])return;
+ const source=beatAudio.createBufferSource();source.buffer=beatSamples[row];
+ const gain=beatAudio.createGain();gain.gain.value=[1,.9,.62,.72,.8,.7][row]??.8;
+ source.connect(gain);gain.connect(beatAudio.destination);source.start(time);
+}
 function stopBeat(){if(beatTimer)clearInterval(beatTimer);beatTimer=null;document.querySelectorAll('.beat-step.playing').forEach(x=>x.classList.remove('playing'));$('beatPlay').disabled=false;$('beatStop').disabled=true}
-function playBeat(){stopBeat();const Ctx=window.AudioContext||window.webkitAudioContext;if(!Ctx){notify('Ljud stöds inte i den här webbläsaren.');return}beatAudio=beatAudio||new Ctx();beatAudio.resume();beatStep=0;const tick=()=>{const bpm=Math.max(40,Math.min(240,Number($('beatBpm').value)||120)),now=beatAudio.currentTime;document.querySelectorAll('.beat-step.playing').forEach(x=>x.classList.remove('playing'));beatRows.forEach((_,r)=>{if(beatPattern[r][beatStep])drumHit(r,now)});const buttons=$('beatGrid').querySelectorAll('.beat-step');for(let r=0;r<4;r++)buttons[r*16+beatStep]?.classList.add('playing');beatStep=(beatStep+1)%16};tick();beatTimer=setInterval(tick,60000/Math.max(40,Math.min(240,Number($('beatBpm').value)||120))/4);$('beatPlay').disabled=true;$('beatStop').disabled=false}
-function renderSavedBeats(){const root=$('beatSaved');const saved=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');root.innerHTML='';if(!saved.length){root.className='empty';root.textContent='Inga sparade komp ännu.';return}root.className='';saved.forEach((item,i)=>{const row=document.createElement('div');row.className='section';row.style.display='flex';row.style.justifyContent='space-between';row.style.alignItems='center';const info=document.createElement('span');info.textContent=item.name+' · '+item.bpm+' BPM';const actions=document.createElement('span');const load=document.createElement('button');load.className='secondary';load.textContent='Öppna';load.addEventListener('click',()=>{$('beatName').value=item.name;$('beatBpm').value=item.bpm;beatPattern=item.pattern.map(x=>x.slice());renderBeatGrid();notify('Komp öppnat.')});const del=document.createElement('button');del.className='ghost';del.textContent='Ta bort';del.addEventListener('click',()=>{const list=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');list.splice(i,1);localStorage.setItem('tracklyBeats',JSON.stringify(list));renderSavedBeats()});actions.append(load,del);row.append(info,actions);root.append(row)})}
-$('beatPlay').addEventListener('click',playBeat);$('beatStop').addEventListener('click',stopBeat);$('beatClear').addEventListener('click',()=>{beatPattern=Array.from({length:4},()=>Array(16).fill(false));renderBeatGrid()});$('beatSave').addEventListener('click',()=>{const name=$('beatName').value.trim()||'Nytt komp';const saved=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');saved.push({name,bpm:Math.max(40,Math.min(240,Number($('beatBpm').value)||120)),pattern:beatPattern.map(x=>x.slice())});localStorage.setItem('tracklyBeats',JSON.stringify(saved));renderSavedBeats();notify('Trumkompet har sparats.')});renderBeatGrid();renderSavedBeats();
+async function playBeat(){
+ if(beatLoading)return;
+ stopBeat();
+ const Ctx=window.AudioContext||window.webkitAudioContext;
+ if(!Ctx){notify('Ljud stöds inte i den här webbläsaren.');return}
+ beatAudio=beatAudio||new Ctx();beatLoading=true;$('beatPlay').disabled=true;
+ try{
+  await beatAudio.resume();await loadBeatSamples();beatStep=0;
+  const tick=()=>{
+   const bpm=Math.max(40,Math.min(240,Number($('beatBpm').value)||120)),now=beatAudio.currentTime+.015;
+   document.querySelectorAll('.beat-step.playing').forEach(x=>x.classList.remove('playing'));
+   beatRows.forEach((_,r)=>{if(beatPattern[r][beatStep])drumHit(r,now)});
+   const buttons=$('beatGrid').querySelectorAll('.beat-step');
+   for(let r=0;r<beatRows.length;r++)buttons[r*16+beatStep]?.classList.add('playing');
+   beatStep=(beatStep+1)%16;
+  };
+  tick();beatTimer=setInterval(tick,60000/Math.max(40,Math.min(240,Number($('beatBpm').value)||120))/4);
+  $('beatStop').disabled=false;
+ }catch(e){
+  $('beatSoundStatus').textContent='Kunde inte ladda trumljuden. Kontrollera internetanslutningen och försök igen.';
+  notify('Trumljuden kunde inte laddas.');
+ }finally{beatLoading=false;if(!beatTimer)$('beatPlay').disabled=false}
+}
+function renderSavedBeats(){const root=$('beatSaved');const saved=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');root.innerHTML='';if(!saved.length){root.className='empty';root.textContent='Inga sparade komp ännu.';return}root.className='';saved.forEach((item,i)=>{const row=document.createElement('div');row.className='section';row.style.display='flex';row.style.justifyContent='space-between';row.style.alignItems='center';const info=document.createElement('span');info.textContent=item.name+' · '+item.bpm+' BPM';const actions=document.createElement('span');const load=document.createElement('button');load.className='secondary';load.textContent='Öppna';load.addEventListener('click',()=>{$('beatName').value=item.name;$('beatBpm').value=item.bpm;beatPattern=Array.from({length:beatRows.length},(_,r)=>Array.from({length:16},(_,col)=>Boolean(item.pattern?.[r]?.[col])));renderBeatGrid();notify('Komp öppnat.')});const del=document.createElement('button');del.className='ghost';del.textContent='Ta bort';del.addEventListener('click',()=>{const list=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');list.splice(i,1);localStorage.setItem('tracklyBeats',JSON.stringify(list));renderSavedBeats()});actions.append(load,del);row.append(info,actions);root.append(row)})}
+$('beatPlay').addEventListener('click',playBeat);$('beatStop').addEventListener('click',stopBeat);$('beatClear').addEventListener('click',()=>{beatPattern=Array.from({length:beatRows.length},()=>Array(16).fill(false));renderBeatGrid()});$('beatSave').addEventListener('click',()=>{const name=$('beatName').value.trim()||'Nytt komp';const saved=JSON.parse(localStorage.getItem('tracklyBeats')||'[]');saved.push({name,bpm:Math.max(40,Math.min(240,Number($('beatBpm').value)||120)),pattern:beatPattern.map(x=>x.slice())});localStorage.setItem('tracklyBeats',JSON.stringify(saved));renderSavedBeats();notify('Trumkompet har sparats.')});renderBeatGrid();renderSavedBeats();
 
 </script></body></html>
